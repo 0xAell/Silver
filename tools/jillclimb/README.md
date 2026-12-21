@@ -11,9 +11,12 @@ Use Node 24 from the repository root. Install the locked development dependencie
 ```sh
 node tools/jillclimb/engine.mjs --setup
 npm run replay:jillclimb
+node --test tools/jillclimb/verify-location.mjs
 ```
 
 Setup verifies the JavaScript wrapper and Wasm from [OpenAI’s Jillclimb demo](https://jillclimb.openai.chatgpt.site/) by SHA-256. Replays use the verified cache offline. Set `JILLCLIMB_DIR` to use a directory containing the exact pinned pair. If either hash changes, stop and review both artifacts. Never commit the binaries or session snapshots.
+
+The location test compares the entire report from two working directories. Both must bundle the same source and produce the same plan hash.
 
 ## Try another decision
 

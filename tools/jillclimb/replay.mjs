@@ -5,6 +5,9 @@ import { buildSync } from 'esbuild'
 import { call, comparePolicy, replay } from './engine.mjs'
 const entry = fileURLToPath(new URL('../../src/workbench/strategies.ts', import.meta.url))
 const config = {
+  // esbuild labels source modules relative to this directory. Keep those
+  // labels identical when Node starts in the suite or in the project root.
+  absWorkingDir: fileURLToPath(new URL('./', import.meta.url)),
   entryPoints: [entry],
   bundle: true,
   platform: 'neutral',
