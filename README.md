@@ -168,6 +168,8 @@ This runs TypeScript checks, Vitest, Python dataset-integrity tests, and both br
 
 ## Repo layout
 
+[Jillclimb replay · EMA strategy replay](tools/jillclimb/README.md)
+
 ```text
 data/
   hyperliquid/

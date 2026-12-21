@@ -4,6 +4,7 @@
   "description": "Historical Hyperliquid SLV/USDC charts and a weekly Dukascopy silver reference",
   "main": "app.js",
   "scripts": {
+    "replay:jillclimb": "node tools/jillclimb/replay.mjs",
     "build:terminal": "esbuild src/terminal/main.ts --bundle --format=iife --platform=browser --target=es2020 --outfile=app.js",
     "build:workbench": "esbuild src/workbench/main.ts --bundle --format=esm --platform=browser --target=es2020 --outfile=workbench/assets/workbench.js",
     "build": "npm run build:terminal && npm run build:workbench",
