@@ -6876,14 +6876,18 @@
     }
   }
   function parseCandleCsv(text, options = {}) {
-    const lines = text.trim().split(/\r?\n/);
-    if (lines.length <= 1) {
+    const normalizedText = text.replace(/^\uFEFF/, "").trim();
+    if (!normalizedText) {
       return [];
     }
-    const header = (lines[0] ?? "").replace(/^\uFEFF/, "").trim();
+    const lines = normalizedText.split(/\r?\n/);
+    const header = (lines[0] ?? "").trim();
     if (header !== EXPECTED_HEADER) {
       const datasetDetail = options.datasetLabel ? ` for ${options.datasetLabel}` : "";
       throw new Error(`Malformed candle header${datasetDetail}`);
+    }
+    if (lines.length <= 1) {
+      return [];
     }
     const candles = [];
     let previousOpenTime = null;
@@ -7079,7 +7083,7 @@
     return INTERVAL_ORDER.indexOf(left.interval) - INTERVAL_ORDER.indexOf(right.interval);
   }
   function normalizeCoverageEntry(value, seenIntervals) {
-    const entry = value;
+    const entry = requireObject(value, "coverage entry");
     const intervalText = requireNonEmptyString(entry.interval, "coverage interval");
     if (!VALID_INTERVALS2.has(intervalText)) {
       throw new Error(`Invalid coverage interval: ${intervalText}`);
@@ -7252,6 +7256,11 @@
       function toTimestamp(value) {
         return Math.floor(value / 1e3);
       }
+      var PRICE_SERIES_FORMAT = {
+        type: "custom",
+        minMove: 1e-3,
+        formatter: (price) => formatPrice(price, 3)
+      };
       function formatNumber(value, digits = 2) {
         return formatPrice(value, digits);
       }
@@ -7323,9 +7332,6 @@
               axisPressedMouseMove: true,
               mouseWheel: true,
               pinch: true
-            },
-            localization: {
-              priceFormatter: (price) => formatPrice(price, 3)
             }
           });
           this.candleSeries = this.chart.addSeries(Re, {
@@ -7335,7 +7341,8 @@
             wickUpColor: "#4ec9b0",
             wickDownColor: "#ff6b7a",
             priceLineColor: "#c7d0de",
-            lastValueVisible: true
+            lastValueVisible: true,
+            priceFormat: PRICE_SERIES_FORMAT
           });
           this.volumeSeries = this.chart.addSeries(Ve, {
             priceFormat: { type: "volume" },
@@ -7348,13 +7355,15 @@
             color: "#f7b955",
             lineWidth: 2,
             lastValueVisible: false,
-            priceLineVisible: false
+            priceLineVisible: false,
+            priceFormat: PRICE_SERIES_FORMAT
           });
           this.ema50Series = this.chart.addSeries(ne, {
             color: "#7aa2ff",
             lineWidth: 2,
             lastValueVisible: false,
-            priceLineVisible: false
+            priceLineVisible: false,
+            priceFormat: PRICE_SERIES_FORMAT
           });
           this.candleSeries.priceScale().applyOptions({
             scaleMargins: { top: 0.08, bottom: 0.24 }

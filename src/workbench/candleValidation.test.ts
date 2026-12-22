@@ -92,4 +92,12 @@ describe("parseCandleCsv", () => {
         ].join("\n"),
       )).toThrow("Overlapping candle timestamps at line 3");
   });
+
+  it("rejects single-line malformed headers while allowing empty or header-only CSV files", () => {
+    expect(parseCandleCsv("")).toEqual([]);
+    expect(parseCandleCsv(`\uFEFF${HEADER}`)).toEqual([]);
+    expect(() =>
+      parseCandleCsv("404 Not Found", { datasetLabel: "Silver 1h" }),
+    ).toThrow("Malformed candle header for Silver 1h");
+  });
 });

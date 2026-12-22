@@ -127,6 +127,12 @@ function toTimestamp(value: number): UTCTimestamp {
   return Math.floor(value / 1000) as UTCTimestamp;
 }
 
+const PRICE_SERIES_FORMAT = {
+  type: "custom" as const,
+  minMove: 0.001,
+  formatter: (price: number) => formatPrice(price, 3),
+};
+
 function formatNumber(value: number, digits = 2): string {
   return formatPrice(value, digits);
 }
@@ -210,9 +216,6 @@ class SilverTerminalApp {
         mouseWheel: true,
         pinch: true,
       },
-      localization: {
-        priceFormatter: (price: number) => formatPrice(price, 3),
-      },
     });
 
     this.candleSeries = this.chart.addSeries(CandlestickSeries, {
@@ -223,6 +226,7 @@ class SilverTerminalApp {
       wickDownColor: "#ff6b7a",
       priceLineColor: "#c7d0de",
       lastValueVisible: true,
+      priceFormat: PRICE_SERIES_FORMAT,
     });
 
     this.volumeSeries = this.chart.addSeries(HistogramSeries, {
@@ -238,6 +242,7 @@ class SilverTerminalApp {
       lineWidth: 2,
       lastValueVisible: false,
       priceLineVisible: false,
+      priceFormat: PRICE_SERIES_FORMAT,
     });
 
     this.ema50Series = this.chart.addSeries(LineSeries, {
@@ -245,6 +250,7 @@ class SilverTerminalApp {
       lineWidth: 2,
       lastValueVisible: false,
       priceLineVisible: false,
+      priceFormat: PRICE_SERIES_FORMAT,
     });
 
     this.candleSeries.priceScale().applyOptions({

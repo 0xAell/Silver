@@ -114,7 +114,7 @@ function compareIntervals(left: CoverageEntry, right: CoverageEntry): number {
 }
 
 function normalizeCoverageEntry(value: unknown, seenIntervals: Set<Interval>): CoverageEntry {
-  const entry = value as RawCoverageEntry;
+  const entry = requireObject(value, "coverage entry") as RawCoverageEntry;
   const intervalText = requireNonEmptyString(entry.interval, "coverage interval");
   if (!VALID_INTERVALS.has(intervalText as Interval)) {
     throw new Error(`Invalid coverage interval: ${intervalText}`);

@@ -309,6 +309,64 @@ describe("DataRepository", () => {
       "close_time_utc does not match close_time at line 2",
     );
   });
+
+  it("drops malformed downloaded_at_utc values instead of propagating an unparseable refresh timestamp", async () => {
+    const repository = new DataRepository(async (path) => {
+      if (path === "/meta.json") {
+        return response({
+          json: {
+            source: "Hyperliquid",
+            downloaded_at_utc: "2026-05-07 17:30:00",
+            pair: { display_name: "SLV/USDC", pair_id: "@265" },
+            coverage: [
+              {
+                interval: "1h",
+                rows: 2,
+                first_open_time_utc: "2026-03-01T00:00:00.000Z",
+                last_close_time_utc: "2026-03-01T01:59:59.999Z",
+              },
+            ],
+          },
+        });
+      }
+
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const overview = await repository.loadOverview(makeDefinition());
+    expect(overview.meta.downloadedAtUtc).toBeUndefined();
+    expect(overview.meta.displayName).toBe("SLV/USDC");
+  });
+
+  it("falls back to CSV-derived coverage when metadata coverage is non-array or contains null entries", async () => {
+    const repository = new DataRepository(async (path) => {
+      if (path === "/meta.json") {
+        return response({
+          json: {
+            source: "Hyperliquid",
+            pair: null,
+            coverage: [null, "bad-entry"],
+          },
+        });
+      }
+
+      if (path === "/silver_1h.csv") {
+        return response({ text: buildCsv("1h") });
+      }
+
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const overview = await repository.loadOverview(makeDefinition());
+    expect(overview.coverage).toEqual([
+      {
+        interval: "1h",
+        rows: 2,
+        first_open_time_utc: "2026-03-01T00:00:00.000Z",
+        last_close_time_utc: "2026-03-01T01:59:59.999Z",
+      },
+    ]);
+  });
 });
 
 function makeDefinition(

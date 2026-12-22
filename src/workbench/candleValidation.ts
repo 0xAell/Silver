@@ -89,15 +89,20 @@ export function parseCandleCsv(
   text: string,
   options: ParseCandleCsvOptions = {},
 ): CandleRow[] {
-  const lines = text.trim().split(/\r?\n/);
-  if (lines.length <= 1) {
+  const normalizedText = text.replace(/^\uFEFF/, "").trim();
+  if (!normalizedText) {
     return [];
   }
 
-  const header = (lines[0] ?? "").replace(/^\uFEFF/, "").trim();
+  const lines = normalizedText.split(/\r?\n/);
+  const header = (lines[0] ?? "").trim();
   if (header !== EXPECTED_HEADER) {
     const datasetDetail = options.datasetLabel ? ` for ${options.datasetLabel}` : "";
     throw new Error(`Malformed candle header${datasetDetail}`);
+  }
+
+  if (lines.length <= 1) {
+    return [];
   }
 
   const candles: CandleRow[] = [];
