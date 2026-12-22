@@ -7041,24 +7041,142 @@ var init_catalog = __esm({
   }
 });
 
+// src/workbench/timestampValidation.ts
+function parseUtcTimestampText(value) {
+  const trimmed = value.trim();
+  const match = UTC_TIMESTAMP_PATTERN.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const [, rawYear, rawMonth, rawDay, rawHour, rawMinute, rawSecond, rawFraction = ""] = match;
+  const year = Number(rawYear);
+  const month = Number(rawMonth);
+  const day = Number(rawDay);
+  const hour = Number(rawHour);
+  const minute = Number(rawMinute);
+  const second = Number(rawSecond);
+  const millisecond = Number(rawFraction.slice(0, 3).padEnd(3, "0"));
+  if (year < 1e3 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  const epochMs = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
+  if (!Number.isFinite(epochMs)) {
+    return null;
+  }
+  const date = new Date(epochMs);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date.getUTCHours() !== hour || date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second || date.getUTCMilliseconds() !== millisecond) {
+    return null;
+  }
+  return {
+    epochMs,
+    hasNonZeroSubMillisecondPrecision: /[1-9]/.test(rawFraction.slice(3))
+  };
+}
+function parseUtcTimestampTextToMs(value) {
+  return parseUtcTimestampText(value)?.epochMs ?? null;
+}
+function isValidUtcTimestampText(value) {
+  return parseUtcTimestampText(value) !== null;
+}
+function isUtcTimestampTextForMs(value, expectedMs) {
+  const parsed = parseUtcTimestampText(value);
+  return parsed !== null && parsed.epochMs === expectedMs && !parsed.hasNonZeroSubMillisecondPrecision;
+}
+function assertUtcTimestampTextForMs(value, expectedMs, fieldName, epochFieldName, lineNumber) {
+  const parsed = parseUtcTimestampText(value);
+  if (parsed === null) {
+    throw new Error(`Invalid ${fieldName} at line ${lineNumber}`);
+  }
+  if (parsed.epochMs !== expectedMs || parsed.hasNonZeroSubMillisecondPrecision) {
+    throw new Error(`${fieldName} does not match ${epochFieldName} at line ${lineNumber}`);
+  }
+}
+var UTC_TIMESTAMP_PATTERN;
+var init_timestampValidation = __esm({
+  "src/workbench/timestampValidation.ts"() {
+    "use strict";
+    UTC_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]00:00)$/i;
+  }
+});
+
 // src/workbench/chartController.ts
 function toTimestamp(value) {
   return Math.floor(value / 1e3);
 }
+function resolveTradeMarkerTime(candles, timestampText) {
+  const parsedUtcMs = parseUtcTimestampTextToMs(timestampText);
+  const resolvedMs = parsedUtcMs ?? Date.parse(timestampText);
+  if (!Number.isFinite(resolvedMs)) {
+    return null;
+  }
+  if (!candles.length) {
+    return toTimestamp(resolvedMs);
+  }
+  let low = 0;
+  let high = candles.length - 1;
+  let matchIndex = -1;
+  while (low <= high) {
+    const mid = low + high >> 1;
+    if (candles[mid].open_time <= resolvedMs) {
+      matchIndex = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  const targetCandle = matchIndex === -1 ? candles[0] : candles[matchIndex];
+  return toTimestamp(targetCandle.open_time);
+}
+function buildStrategyMarkers(candles, result) {
+  if (!result) {
+    return [];
+  }
+  const markers = [];
+  for (const trade of result.trades.slice(-200)) {
+    const entryTime = resolveTradeMarkerTime(candles, trade.entryTime);
+    if (entryTime !== null) {
+      markers.push({
+        time: entryTime,
+        position: "belowBar",
+        color: "#22c55e",
+        shape: "arrowUp",
+        text: "BUY"
+      });
+    }
+    const exitTime = resolveTradeMarkerTime(candles, trade.exitTime);
+    if (exitTime !== null) {
+      markers.push({
+        time: exitTime,
+        position: "aboveBar",
+        color: trade.returnPct >= 0 ? "#93c5fd" : "#ef4444",
+        shape: "arrowDown",
+        text: trade.returnPct >= 0 ? "EXIT +" : "EXIT -"
+      });
+    }
+  }
+  return markers.sort((left, right) => left.time - right.time);
+}
 function buildVolumeColor(row) {
   return row.close >= row.open ? "rgba(22, 163, 74, 0.55)" : "rgba(220, 38, 38, 0.55)";
 }
-var ChartController;
+var PRICE_SERIES_FORMAT, ChartController;
 var init_chartController = __esm({
   "src/workbench/chartController.ts"() {
     "use strict";
     init_lightweight_charts_production();
+    init_timestampValidation();
+    PRICE_SERIES_FORMAT = {
+      type: "price",
+      precision: 3,
+      minMove: 1e-3
+    };
     ChartController = class {
       constructor(container) {
         this.indicatorSeries = /* @__PURE__ */ new Map();
         this.crosshairHandlers = /* @__PURE__ */ new Set();
         this.candles = [];
         this.candleByTime = /* @__PURE__ */ new Map();
+        this.strategyResult = null;
         this.volumeVisible = true;
         this.chart = qn(container, {
           autoSize: true,
@@ -7115,9 +7233,6 @@ var init_chartController = __esm({
             axisPressedMouseMove: true,
             mouseWheel: true,
             pinch: true
-          },
-          localization: {
-            priceFormatter: (value) => value.toFixed(3)
           }
         });
         this.candleSeries = this.chart.addSeries(
@@ -7130,7 +7245,8 @@ var init_chartController = __esm({
             wickUpColor: "#22c55e",
             wickDownColor: "#ef4444",
             priceLineColor: "#9fb0c7",
-            lastValueVisible: true
+            lastValueVisible: true,
+            priceFormat: PRICE_SERIES_FORMAT
           },
           0
         );
@@ -7180,6 +7296,9 @@ var init_chartController = __esm({
         this.candleSeries.setData(candleData);
         this.volumeSeries.setData(volumeData);
         this.volumeSeries.applyOptions({ visible: this.volumeVisible });
+        if (this.strategyResult) {
+          this.markerApi.setMarkers(buildStrategyMarkers(candles, this.strategyResult));
+        }
         this.broadcastCrosshair(candles[candles.length - 1] ?? null);
       }
       setIndicators(indicators, candles) {
@@ -7200,7 +7319,8 @@ var init_chartController = __esm({
                 lineWidth: indicator.lineWidth,
                 lastValueVisible: false,
                 priceLineVisible: false,
-                crosshairMarkerVisible: false
+                crosshairMarkerVisible: false,
+                priceFormat: PRICE_SERIES_FORMAT
               },
               0
             );
@@ -7214,30 +7334,8 @@ var init_chartController = __esm({
         }
       }
       setStrategy(result) {
-        if (!result) {
-          this.markerApi.setMarkers([]);
-          return;
-        }
-        const markers = [];
-        for (const trade of result.trades.slice(-200)) {
-          const entryTime = Math.floor(new Date(trade.entryTime).getTime() / 1e3);
-          const exitTime = Math.floor(new Date(trade.exitTime).getTime() / 1e3);
-          markers.push({
-            time: entryTime,
-            position: "belowBar",
-            color: "#22c55e",
-            shape: "arrowUp",
-            text: "BUY"
-          });
-          markers.push({
-            time: exitTime,
-            position: "aboveBar",
-            color: trade.returnPct >= 0 ? "#93c5fd" : "#ef4444",
-            shape: "arrowDown",
-            text: trade.returnPct >= 0 ? "EXIT +" : "EXIT -"
-          });
-        }
-        this.markerApi.setMarkers(markers);
+        this.strategyResult = result;
+        this.markerApi.setMarkers(buildStrategyMarkers(this.candles, result));
       }
       setVolumeVisible(visible) {
         this.volumeVisible = visible;
@@ -7271,61 +7369,6 @@ var init_chartController = __esm({
         }
       }
     };
-  }
-});
-
-// src/workbench/timestampValidation.ts
-function parseUtcTimestampText(value) {
-  const trimmed = value.trim();
-  const match = UTC_TIMESTAMP_PATTERN.exec(trimmed);
-  if (!match) {
-    return null;
-  }
-  const [, rawYear, rawMonth, rawDay, rawHour, rawMinute, rawSecond, rawFraction = ""] = match;
-  const year = Number(rawYear);
-  const month = Number(rawMonth);
-  const day = Number(rawDay);
-  const hour = Number(rawHour);
-  const minute = Number(rawMinute);
-  const second = Number(rawSecond);
-  const millisecond = Number(rawFraction.slice(0, 3).padEnd(3, "0"));
-  if (year < 1e3 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
-    return null;
-  }
-  const epochMs = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
-  if (!Number.isFinite(epochMs)) {
-    return null;
-  }
-  const date = new Date(epochMs);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date.getUTCHours() !== hour || date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second || date.getUTCMilliseconds() !== millisecond) {
-    return null;
-  }
-  return {
-    epochMs,
-    hasNonZeroSubMillisecondPrecision: /[1-9]/.test(rawFraction.slice(3))
-  };
-}
-function parseUtcTimestampTextToMs(value) {
-  return parseUtcTimestampText(value)?.epochMs ?? null;
-}
-function isUtcTimestampTextForMs(value, expectedMs) {
-  const parsed = parseUtcTimestampText(value);
-  return parsed !== null && parsed.epochMs === expectedMs && !parsed.hasNonZeroSubMillisecondPrecision;
-}
-function assertUtcTimestampTextForMs(value, expectedMs, fieldName, epochFieldName, lineNumber) {
-  const parsed = parseUtcTimestampText(value);
-  if (parsed === null) {
-    throw new Error(`Invalid ${fieldName} at line ${lineNumber}`);
-  }
-  if (parsed.epochMs !== expectedMs || parsed.hasNonZeroSubMillisecondPrecision) {
-    throw new Error(`${fieldName} does not match ${epochFieldName} at line ${lineNumber}`);
-  }
-}
-var UTC_TIMESTAMP_PATTERN;
-var init_timestampValidation = __esm({
-  "src/workbench/timestampValidation.ts"() {
-    "use strict";
-    UTC_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]00:00)$/i;
   }
 });
 
@@ -7373,14 +7416,18 @@ function validateRange(row, lineNumber) {
   }
 }
 function parseCandleCsv(text, options = {}) {
-  const lines = text.trim().split(/\r?\n/);
-  if (lines.length <= 1) {
+  const normalizedText = text.replace(/^\uFEFF/, "").trim();
+  if (!normalizedText) {
     return [];
   }
-  const header = (lines[0] ?? "").replace(/^\uFEFF/, "").trim();
+  const lines = normalizedText.split(/\r?\n/);
+  const header = (lines[0] ?? "").trim();
   if (header !== EXPECTED_HEADER) {
     const datasetDetail = options.datasetLabel ? ` for ${options.datasetLabel}` : "";
     throw new Error(`Malformed candle header${datasetDetail}`);
+  }
+  if (lines.length <= 1) {
+    return [];
   }
   const candles = [];
   let previousOpenTime = null;
@@ -7493,14 +7540,29 @@ function buildCoverage(interval, candles) {
     last_close_time_utc: last.close_time_utc
   };
 }
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function normalizeNonEmptyString(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : void 0;
+}
+function normalizeDownloadedAtUtc(value) {
+  const text = normalizeNonEmptyString(value);
+  return text && isValidUtcTimestampText(text) ? text : void 0;
+}
 function mapMetadata(definition, metadata) {
+  const pair = isPlainObject(metadata.pair) ? metadata.pair : void 0;
   return {
-    sourceLabel: metadata.source ?? definition.source,
-    displayName: metadata.pair?.display_name ?? definition.market,
-    downloadedAtUtc: metadata.downloaded_at_utc,
-    pairId: metadata.pair?.pair_id,
-    apiUrl: metadata.api_url,
-    note: metadata.note
+    sourceLabel: normalizeNonEmptyString(metadata.source) ?? definition.source,
+    displayName: normalizeNonEmptyString(pair?.display_name) ?? definition.market,
+    downloadedAtUtc: normalizeDownloadedAtUtc(metadata.downloaded_at_utc),
+    pairId: normalizeNonEmptyString(pair?.pair_id),
+    apiUrl: normalizeNonEmptyString(metadata.api_url),
+    note: normalizeNonEmptyString(metadata.note)
   };
 }
 function isPositiveSafeInteger(value) {
@@ -7519,6 +7581,9 @@ function parseCoverageTimestamp(rawValue, expectedMs) {
   return expectedMs;
 }
 function isValidCoverageEntry(definition, entry) {
+  if (!isPlainObject(entry)) {
+    return false;
+  }
   const firstOpenTime = parseCoverageTimestamp(
     entry.first_open_time_utc,
     entry.first_open_time
@@ -7527,10 +7592,10 @@ function isValidCoverageEntry(definition, entry) {
     entry.last_close_time_utc,
     entry.last_close_time
   );
-  return definition.intervals.includes(entry.interval) && isPositiveSafeInteger(entry.rows) && firstOpenTime !== null && lastCloseTime !== null && firstOpenTime <= lastCloseTime;
+  return typeof entry.interval === "string" && definition.intervals.includes(entry.interval) && isPositiveSafeInteger(entry.rows) && firstOpenTime !== null && lastCloseTime !== null && firstOpenTime <= lastCloseTime;
 }
 function normalizeCoverage(definition, coverage) {
-  if (!coverage?.length) {
+  if (!Array.isArray(coverage) || !coverage.length) {
     return [];
   }
   const deduped = /* @__PURE__ */ new Map();
@@ -7581,7 +7646,8 @@ var init_dataRepository = __esm({
         let metadata = null;
         if (definition.metadataPath) {
           try {
-            metadata = await this.fetchJson(definition.metadataPath);
+            const payload = await this.fetchJson(definition.metadataPath);
+            metadata = isPlainObject(payload) ? payload : null;
           } catch {
             metadata = null;
           }

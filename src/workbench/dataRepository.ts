@@ -8,7 +8,11 @@ import type {
   LoadedDataset,
 } from "./types";
 import { parseCandleCsv } from "./candleValidation";
-import { isUtcTimestampTextForMs, parseUtcTimestampTextToMs } from "./timestampValidation";
+import {
+  isUtcTimestampTextForMs,
+  isValidUtcTimestampText,
+  parseUtcTimestampTextToMs,
+} from "./timestampValidation";
 
 interface RawMetadataCoverage {
   interval: Interval;
@@ -55,14 +59,33 @@ function buildCoverage(interval: Interval, candles: CandleRow[]): CoverageEntry 
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeDownloadedAtUtc(value: unknown): string | undefined {
+  const text = normalizeNonEmptyString(value);
+  return text && isValidUtcTimestampText(text) ? text : undefined;
+}
+
 function mapMetadata(definition: DatasetDefinition, metadata: RawMetadata): DatasetMetaSummary {
+  const pair = isPlainObject(metadata.pair) ? metadata.pair : undefined;
   return {
-    sourceLabel: metadata.source ?? definition.source,
-    displayName: metadata.pair?.display_name ?? definition.market,
-    downloadedAtUtc: metadata.downloaded_at_utc,
-    pairId: metadata.pair?.pair_id,
-    apiUrl: metadata.api_url,
-    note: metadata.note,
+    sourceLabel: normalizeNonEmptyString(metadata.source) ?? definition.source,
+    displayName: normalizeNonEmptyString(pair?.display_name) ?? definition.market,
+    downloadedAtUtc: normalizeDownloadedAtUtc(metadata.downloaded_at_utc),
+    pairId: normalizeNonEmptyString(pair?.pair_id),
+    apiUrl: normalizeNonEmptyString(metadata.api_url),
+    note: normalizeNonEmptyString(metadata.note),
   };
 }
 
@@ -92,8 +115,12 @@ function parseCoverageTimestamp(rawValue: unknown, expectedMs: unknown): number 
 
 function isValidCoverageEntry(
   definition: DatasetDefinition,
-  entry: RawMetadataCoverage,
-): entry is CoverageEntry {
+  entry: unknown,
+): entry is RawMetadataCoverage & CoverageEntry {
+  if (!isPlainObject(entry)) {
+    return false;
+  }
+
   const firstOpenTime = parseCoverageTimestamp(
     entry.first_open_time_utc,
     entry.first_open_time,
@@ -104,7 +131,8 @@ function isValidCoverageEntry(
   );
 
   return (
-    definition.intervals.includes(entry.interval) &&
+    typeof entry.interval === "string" &&
+    definition.intervals.includes(entry.interval as Interval) &&
     isPositiveSafeInteger(entry.rows) &&
     firstOpenTime !== null &&
     lastCloseTime !== null &&
@@ -114,9 +142,9 @@ function isValidCoverageEntry(
 
 function normalizeCoverage(
   definition: DatasetDefinition,
-  coverage: RawMetadataCoverage[] | undefined,
+  coverage: unknown,
 ): CoverageEntry[] {
-  if (!coverage?.length) {
+  if (!Array.isArray(coverage) || !coverage.length) {
     return [];
   }
 
@@ -172,7 +200,8 @@ export class DataRepository {
     let metadata: RawMetadata | null = null;
     if (definition.metadataPath) {
       try {
-        metadata = await this.fetchJson<RawMetadata>(definition.metadataPath);
+        const payload = await this.fetchJson<unknown>(definition.metadataPath);
+        metadata = isPlainObject(payload) ? (payload as RawMetadata) : null;
       } catch {
         metadata = null;
       }

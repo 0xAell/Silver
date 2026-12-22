@@ -102,6 +102,20 @@ describe("terminalData", () => {
     expect(chooseInitialTimeframe(metadata.coverage, "1d")).toBe("1h");
     expect(chooseInitialTimeframe(metadata.coverage, null)).toBe("1h");
   });
+
+  it("rejects non-object coverage entries with a validation error instead of a TypeError", () => {
+    expect(() =>
+      parseTerminalMetadata({
+        source: "Hyperliquid official API",
+        downloaded_at_utc: "2026-03-31T16:15:33.593235+00:00",
+        pair: {
+          pair_id: "@265",
+          display_name: "SLV/USDC",
+        },
+        coverage: [null],
+      }),
+    ).toThrow("Invalid coverage entry");
+  });
 });
 
 function buildCsv(interval: Interval, rowCount: number): string {

@@ -17,12 +17,87 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { parseUtcTimestampTextToMs } from "./timestampValidation";
 import type { BacktestResult, CandleRow, IndicatorDefinition } from "./types";
 
 type CrosshairHandler = (row: CandleRow | null) => void;
 
+export const PRICE_SERIES_FORMAT = {
+  type: "price",
+  precision: 3,
+  minMove: 0.001,
+} as const;
+
 function toTimestamp(value: number): UTCTimestamp {
   return Math.floor(value / 1000) as UTCTimestamp;
+}
+
+export function resolveTradeMarkerTime(
+  candles: readonly CandleRow[],
+  timestampText: string,
+): UTCTimestamp | null {
+  const parsedUtcMs = parseUtcTimestampTextToMs(timestampText);
+  const resolvedMs = parsedUtcMs ?? Date.parse(timestampText);
+  if (!Number.isFinite(resolvedMs)) {
+    return null;
+  }
+
+  if (!candles.length) {
+    return toTimestamp(resolvedMs);
+  }
+
+  let low = 0;
+  let high = candles.length - 1;
+  let matchIndex = -1;
+
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (candles[mid].open_time <= resolvedMs) {
+      matchIndex = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  const targetCandle = matchIndex === -1 ? candles[0] : candles[matchIndex];
+  return toTimestamp(targetCandle.open_time);
+}
+
+export function buildStrategyMarkers(
+  candles: readonly CandleRow[],
+  result: BacktestResult | null,
+): SeriesMarker<Time>[] {
+  if (!result) {
+    return [];
+  }
+
+  const markers: SeriesMarker<Time>[] = [];
+  for (const trade of result.trades.slice(-200)) {
+    const entryTime = resolveTradeMarkerTime(candles, trade.entryTime);
+    if (entryTime !== null) {
+      markers.push({
+        time: entryTime,
+        position: "belowBar",
+        color: "#22c55e",
+        shape: "arrowUp",
+        text: "BUY",
+      });
+    }
+
+    const exitTime = resolveTradeMarkerTime(candles, trade.exitTime);
+    if (exitTime !== null) {
+      markers.push({
+        time: exitTime,
+        position: "aboveBar",
+        color: trade.returnPct >= 0 ? "#93c5fd" : "#ef4444",
+        shape: "arrowDown",
+        text: trade.returnPct >= 0 ? "EXIT +" : "EXIT -",
+      });
+    }
+  }
+
+  return markers.sort((left, right) => (left.time as number) - (right.time as number));
 }
 
 function buildVolumeColor(row: CandleRow): string {
@@ -38,6 +113,7 @@ export class ChartController {
   private readonly crosshairHandlers = new Set<CrosshairHandler>();
   private candles: CandleRow[] = [];
   private candleByTime = new Map<number, CandleRow>();
+  private strategyResult: BacktestResult | null = null;
   private volumeVisible = true;
 
   constructor(container: HTMLElement) {
@@ -98,9 +174,6 @@ export class ChartController {
         mouseWheel: true,
         pinch: true,
       },
-      localization: {
-        priceFormatter: (value: number) => value.toFixed(3),
-      },
     });
 
     this.candleSeries = this.chart.addSeries(
@@ -114,6 +187,7 @@ export class ChartController {
         wickDownColor: "#ef4444",
         priceLineColor: "#9fb0c7",
         lastValueVisible: true,
+        priceFormat: PRICE_SERIES_FORMAT,
       },
       0,
     );
@@ -173,6 +247,9 @@ export class ChartController {
     this.candleSeries.setData(candleData);
     this.volumeSeries.setData(volumeData);
     this.volumeSeries.applyOptions({ visible: this.volumeVisible });
+    if (this.strategyResult) {
+      this.markerApi.setMarkers(buildStrategyMarkers(candles, this.strategyResult));
+    }
 
     this.broadcastCrosshair(candles[candles.length - 1] ?? null);
   }
@@ -198,6 +275,7 @@ export class ChartController {
             lastValueVisible: false,
             priceLineVisible: false,
             crosshairMarkerVisible: false,
+            priceFormat: PRICE_SERIES_FORMAT,
           },
           0,
         );
@@ -213,33 +291,8 @@ export class ChartController {
   }
 
   setStrategy(result: BacktestResult | null): void {
-    if (!result) {
-      this.markerApi.setMarkers([]);
-      return;
-    }
-
-    const markers: SeriesMarker<Time>[] = [];
-    for (const trade of result.trades.slice(-200)) {
-      const entryTime = Math.floor(new Date(trade.entryTime).getTime() / 1000);
-      const exitTime = Math.floor(new Date(trade.exitTime).getTime() / 1000);
-
-      markers.push({
-        time: entryTime as UTCTimestamp,
-        position: "belowBar",
-        color: "#22c55e",
-        shape: "arrowUp",
-        text: "BUY",
-      });
-      markers.push({
-        time: exitTime as UTCTimestamp,
-        position: "aboveBar",
-        color: trade.returnPct >= 0 ? "#93c5fd" : "#ef4444",
-        shape: "arrowDown",
-        text: trade.returnPct >= 0 ? "EXIT +" : "EXIT -",
-      });
-    }
-
-    this.markerApi.setMarkers(markers);
+    this.strategyResult = result;
+    this.markerApi.setMarkers(buildStrategyMarkers(this.candles, result));
   }
 
   setVolumeVisible(visible: boolean): void {
